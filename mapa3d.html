@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Histórico 3D</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  html, body, #map { width:100%; height:100%; margin:0; padding:0; }
+  body { font-family: Arial, Helvetica, sans-serif; }
+  .panel { position:absolute; z-index:2; background:#fff; border-radius:6px;
+           box-shadow:0 1px 6px rgba(0,0,0,.35); }
+  #titulo { top:10px; left:10px; padding:6px 12px; font-size:22px; font-weight:bold; color:#333; }
+  #capas { top:10px; right:10px; padding:10px 14px; font-size:15px; max-width:260px; }
+  #capas label { display:flex; align-items:center; gap:6px; margin:5px 0; cursor:pointer; }
+  #capas .leyenda { margin:2px 0 6px 24px; }
+  #capas .leyenda div { display:flex; align-items:center; gap:6px; margin:3px 0; font-size:14px; }
+  #capas .caja { width:16px; height:16px; display:inline-block; border:1px solid #555; }
+  #capas .linea { width:16px; height:3px; background:#7d7f7d; display:inline-block; }
+  #capas .lim { width:14px; height:14px; border:2px solid #000; display:inline-block; }
+  #botones { top:58px; left:10px; padding:6px; display:flex; flex-direction:column; gap:6px; }
+  #botones button, #botones a { font:bold 13px Arial; padding:7px 10px; border:0; border-radius:4px;
+           background:#7a0403; color:#fff; cursor:pointer; text-decoration:none; text-align:center; }
+  #botones a { background:#555; }
+  #tiempo { bottom:30px; left:50%; transform:translateX(-50%); padding:10px 16px; width:min(520px,80vw); }
+  #tiempo .fila { display:flex; align-items:center; gap:10px; }
+  #tiempo input { flex:1; accent-color:#7a0403; }
+  #tiempo b { font-size:20px; color:#7a0403; min-width:48px; text-align:right; }
+  #tiempo button { border:0; background:#7a0403; color:#fff; border-radius:4px; width:34px; height:30px; cursor:pointer; font-size:15px; }
+  #tiempo small { color:#555; }
+  .etiqueta { font:bold 13px Arial; color:#323232; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff; pointer-events:none; white-space:nowrap; }
+  .maplibregl-popup-content { padding:12px 14px; max-width:360px; }
+  .maplibregl-popup-content table { border-collapse:collapse; font-size:13px; }
+  .maplibregl-popup-content th { text-align:left; padding:2px 10px 2px 0; vertical-align:top; white-space:nowrap; }
+  .maplibregl-popup-content td { padding:2px 0; }
+  @media (max-width:650px){ #capas{ font-size:13px; max-width:190px; } #titulo{ font-size:17px; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="titulo" class="panel">Atlas Histórico 3D</div>
+
+<div id="botones" class="panel">
+  <button id="btnVista">Vista 2D</button>
+  <a href="index.html">Mapa 2D</a>
+</div>
+
+<div id="capas" class="panel">
+  <label><input type="checkbox" id="chkEdif" checked> Edificios CU 1965–2026</label>
+  <div class="leyenda">
+    <div><span class="caja" style="background:#30123b"></span>1965 – 1967.6</div>
+    <div><span class="caja" style="background:#28bceb"></span>1967.6 – 1977.8</div>
+    <div><span class="caja" style="background:#a4fc3c"></span>1977.8 – 1998.6</div>
+    <div><span class="caja" style="background:#fb7e21"></span>1998.6 – 2014.8</div>
+    <div><span class="caja" style="background:#7a0403"></span>2014.8 – 2027</div>
+  </div>
+  <label><input type="checkbox" id="chkEtiq" checked> Códigos de edificios</label>
+  <label><input type="checkbox" id="chkVias" checked> <span class="linea"></span> Vías CU</label>
+  <label><input type="checkbox" id="chkLim" checked> <span class="lim"></span> Límite CU</label>
+  <label><input type="checkbox" id="chkOsm" checked> OSM Standard</label>
+</div>
+
+<div id="tiempo" class="panel">
+  <div class="fila">
+    <button id="btnPlay" title="Animar">▶</button>
+    <input type="range" id="anio" min="1965" max="2027" step="1" value="2027">
+    <b id="anioTxt">2027</b>
+  </div>
+  <small>Mueve la barra para ver cómo creció Ciudad Universitaria año por año</small>
+</div>
+
+<!-- Datos: los mismos archivos que usa el mapa 2D -->
+<script src="data/Limite_cu_1.js"></script>
+<script src="data/Vias_CU_2.js"></script>
+<script src="data/Edificos_CU_1965_2026_3.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+// Altura de cada edificio: usa altura_m; si falta o es un valor imposible (>200 m), usa pisos x 3.5
+json_Edificos_CU_1965_2026_3.features.forEach(function (f) {
+  var p = f.properties, h = Number(p.altura_m);
+  if (!h || h > 200) h = (Number(p.pisos) || 1) * 3.5;
+  p._altura = h;
+});
+
+var map = new maplibregl.Map({
+  container: 'map',
+  style: {
+    version: 8,
+    sources: {
+      osm: { type: 'raster', tileSize: 256, maxzoom: 19,
+             tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+             attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, CC-BY-SA · QGIS' }
+    },
+    layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
+  },
+  bounds: [[-87.1759, 14.0789], [-87.1515, 14.0953]],
+  fitBoundsOptions: { padding: 40 },
+  pitch: 55, bearing: -15, maxPitch: 75
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+
+var colorPorAnio = ['case',
+  ['<=', ['get', 'anio_const'], 1967.6], '#30123b',
+  ['<=', ['get', 'anio_const'], 1977.8], '#28bceb',
+  ['<=', ['get', 'anio_const'], 1998.6], '#a4fc3c',
+  ['<=', ['get', 'anio_const'], 2014.8], '#fb7e21',
+  '#7a0403'];
+
+map.on('load', function () {
+  map.addSource('limite', { type: 'geojson', data: json_Limite_cu_1 });
+  map.addSource('vias', { type: 'geojson', data: json_Vias_CU_2 });
+  map.addSource('edificios', { type: 'geojson', data: json_Edificos_CU_1965_2026_3 });
+
+  map.addLayer({ id: 'limite', type: 'line', source: 'limite',
+                 paint: { 'line-color': '#000', 'line-width': 2.5 } });
+  map.addLayer({ id: 'vias', type: 'line', source: 'vias',
+                 paint: { 'line-color': '#7d7f7d', 'line-width': 4 } });
+  map.addLayer({ id: 'edificios', type: 'fill-extrusion', source: 'edificios',
+                 paint: { 'fill-extrusion-color': colorPorAnio,
+                          'fill-extrusion-height': ['get', '_altura'],
+                          'fill-extrusion-base': 0,
+                          'fill-extrusion-opacity': 0.92 } });
+
+  crearEtiquetas();
+  aplicarAnio();
+});
+
+// ---------- Popups ----------
+var campos = [
+  ['nombre', 'Nombre'], ['codigo', 'Código'], ['tipo', 'Tipo'], ['facultad', 'Facultad'],
+  ['area_m2', 'Área (m²)'], ['pisos', 'Pisos'], ['altura_m', 'Altura (m)'],
+  ['anio_const', 'Año de construcción'], ['Period_his', 'Período histórico'],
+  ['Esta_Conse', 'Estado de conservación'], ['Constructo', 'Constructora']
+];
+function fmt(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v.toLocaleString('es-HN', { maximumFractionDigits: 2 });
+  return String(v);
+}
+function tabla(p, lista) {
+  var html = '<table>';
+  lista.forEach(function (c) {
+    var v = fmt(p[c[0]]);
+    if (v !== '') html += '<tr><th>' + c[1] + '</th><td>' + v + '</td></tr>';
+  });
+  return html + '</table>';
+}
+map.on('click', 'edificios', function (e) {
+  new maplibregl.Popup({ maxWidth: '380px' }).setLngLat(e.lngLat)
+    .setHTML(tabla(e.features[0].properties, campos)).addTo(map);
+});
+map.on('click', 'vias', function (e) {
+  if (map.queryRenderedFeatures(e.point, { layers: ['edificios'] }).length) return;
+  new maplibregl.Popup().setLngLat(e.lngLat).setHTML(tabla(e.features[0].properties, [
+    ['nombre', 'Nombre'], ['tipo', 'Tipo'], ['ancho_m', 'Ancho (m)'], ['carriles', 'Carriles'],
+    ['sentido', 'Sentido'], ['estado', 'Estado'], ['longitud_m', 'Longitud (m)']
+  ])).addTo(map);
+});
+['edificios', 'vias'].forEach(function (l) {
+  map.on('mouseenter', l, function () { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', l, function () { map.getCanvas().style.cursor = ''; });
+});
+
+// ---------- Etiquetas con el código ----------
+var etiquetas = [];
+function centro(geom) {
+  var ring = geom.type === 'MultiPolygon' ? geom.coordinates[0][0] : geom.coordinates[0];
+  var x = 0, y = 0;
+  ring.forEach(function (c) { x += c[0]; y += c[1]; });
+  return [x / ring.length, y / ring.length];
+}
+function crearEtiquetas() {
+  json_Edificos_CU_1965_2026_3.features.forEach(function (f) {
+    if (!f.properties.codigo) return;
+    var el = document.createElement('div');
+    el.className = 'etiqueta';
+    el.textContent = f.properties.codigo;
+    var m = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -4] })
+      .setLngLat(centro(f.geometry)).addTo(map);
+    etiquetas.push({ marker: m, el: el, anio: f.properties.anio_const });
+  });
+}
+function actualizarEtiquetas() {
+  var ver = document.getElementById('chkEdif').checked && document.getElementById('chkEtiq').checked;
+  var anio = Number(document.getElementById('anio').value);
+  etiquetas.forEach(function (t) { t.el.style.display = (ver && t.anio <= anio) ? '' : 'none'; });
+}
+
+// ---------- Control de capas ----------
+function enlazar(id, capa) {
+  document.getElementById(id).addEventListener('change', function (e) {
+    map.setLayoutProperty(capa, 'visibility', e.target.checked ? 'visible' : 'none');
+    actualizarEtiquetas();
+  });
+}
+enlazar('chkEdif', 'edificios');
+enlazar('chkVias', 'vias');
+enlazar('chkLim', 'limite');
+enlazar('chkOsm', 'osm');
+document.getElementById('chkEtiq').addEventListener('change', actualizarEtiquetas);
+
+// ---------- Línea de tiempo ----------
+var slider = document.getElementById('anio');
+function aplicarAnio() {
+  var a = Number(slider.value);
+  document.getElementById('anioTxt').textContent = a;
+  if (map.getLayer('edificios')) map.setFilter('edificios', ['<=', ['get', 'anio_const'], a]);
+  actualizarEtiquetas();
+}
+slider.addEventListener('input', aplicarAnio);
+var timer = null;
+document.getElementById('btnPlay').addEventListener('click', function () {
+  var b = this;
+  if (timer) { clearInterval(timer); timer = null; b.textContent = '▶'; return; }
+  if (Number(slider.value) >= 2027) slider.value = 1965;
+  b.textContent = '❚❚';
+  timer = setInterval(function () {
+    slider.value = Number(slider.value) + 1;
+    aplicarAnio();
+    if (Number(slider.value) >= 2027) { clearInterval(timer); timer = null; b.textContent = '▶'; }
+  }, 250);
+});
+
+// ---------- Botón 2D / 3D ----------
+document.getElementById('btnVista').addEventListener('click', function () {
+  var plano = map.getPitch() < 5;
+  map.easeTo({ pitch: plano ? 55 : 0, bearing: plano ? -15 : 0, duration: 900 });
+  this.textContent = plano ? 'Vista 2D' : 'Vista 3D';
+});
+</script>
+</body>
+</html>
